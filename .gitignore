@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+
+.build/
+.icon-build/
+dist/
+.swiftpm/
+
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
