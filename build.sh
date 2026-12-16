@@ -52,6 +52,15 @@ if [[ -d "$ROOT/Resources" ]]; then
   echo "==> Copied Resources (AppIcon / StatusBarIcon)"
 fi
 
+# Bake local .env into the app (gitignored). Falls back to AppConfig defaults if missing.
+if [[ -f "$ROOT/.env" ]]; then
+  cp "$ROOT/.env" "$DIST_APP/Contents/Resources/.env"
+  echo "==> Embedded .env into app Resources"
+elif [[ -f "$ROOT/.env.example" ]]; then
+  cp "$ROOT/.env.example" "$DIST_APP/Contents/Resources/.env"
+  echo "==> Embedded .env.example as app Resources/.env"
+fi
+
 # Optional: embed sibling web dashboard if already built
 WEB_DIST="${TAPPY_WEB_DIST:-$ROOT/../tappy-web/dist}"
 if [[ -f "$WEB_DIST/index.html" ]]; then

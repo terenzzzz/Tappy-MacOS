@@ -11,12 +11,18 @@
 
 ## 地址配置
 
-不在界面填写，改 `Sources/Tappy/AppConfig.swift`：
+复制 `.env.example` 为 `.env`（已 gitignore），按需修改：
 
-```swift
-static let dashboardURL = "http://127.0.0.1:5173"  // Web 仪表盘
-static let apiBaseURL   = "http://127.0.0.1:3847"  // 后端 API
+```bash
+cp .env.example .env
 ```
+
+```env
+TAPPY_DASHBOARD_URL=http://127.0.0.1:5173
+TAPPY_API_BASE_URL=http://127.0.0.1:3847
+```
+
+`./build.sh` 会把 `.env` 打进 app；未配置时回退到上述本地默认地址。也可在 `~/Library/Application Support/Tappy/.env` 覆盖已安装版本。
 
 ## 构建与运行
 
