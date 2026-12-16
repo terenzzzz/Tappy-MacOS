@@ -65,6 +65,29 @@ fi
 codesign --force --sign - --identifier com.tappy.app "$DIST_APP/Contents/MacOS/Tappy"
 codesign --force --sign - --identifier com.tappy.app "$DIST_APP"
 
+VERSION="$(
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Info.plist" 2>/dev/null || echo '1.0.0'
+)"
+DMG_PATH="$ROOT/dist/Tappy-${VERSION}.dmg"
+DMG_STAGE="$ROOT/dist/dmg-stage"
+
+echo "==> Packaging DMG"
+rm -rf "$DMG_STAGE"
+mkdir -p "$DMG_STAGE"
+cp -R "$DIST_APP" "$DMG_STAGE/Tappy.app"
+ln -s /Applications "$DMG_STAGE/Applications"
+rm -f "$DMG_PATH" "$ROOT/dist/Tappy.dmg"
+hdiutil create \
+  -volname "Tappy" \
+  -srcfolder "$DMG_STAGE" \
+  -ov \
+  -format UDZO \
+  "$DMG_PATH" >/dev/null
+ln -sf "$(basename "$DMG_PATH")" "$ROOT/dist/Tappy.dmg"
+rm -rf "$DMG_STAGE"
+
 echo ""
 echo "Done: $DIST_APP"
+echo "DMG:  $DMG_PATH"
 echo "Run with: open \"$DIST_APP\""
+echo "Install:  open \"$DMG_PATH\"  # drag Tappy → Applications"

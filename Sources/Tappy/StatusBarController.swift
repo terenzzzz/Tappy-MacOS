@@ -50,6 +50,24 @@ final class StatusBarController: NSObject {
         )
         totalItem.isEnabled = false
         menu.addItem(totalItem)
+
+        DeviceIdentity.refreshNameIfNeeded()
+        let device = DeviceIdentity.current
+        let deviceNameItem = NSMenuItem(
+            title: "设备：\(device.deviceName)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        deviceNameItem.isEnabled = false
+        menu.addItem(deviceNameItem)
+
+        let deviceIdItem = NSMenuItem(
+            title: "设备 ID：\(device.deviceId)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        deviceIdItem.isEnabled = false
+        menu.addItem(deviceIdItem)
         menu.addItem(.separator())
 
         if !AccessibilityPermission.isTrusted() || !monitor.isRunning {

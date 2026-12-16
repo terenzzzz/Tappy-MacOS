@@ -53,6 +53,9 @@ final class CloudSync {
             return
         }
 
+        DeviceIdentity.refreshNameIfNeeded()
+        let device = DeviceIdentity.current
+
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -63,6 +66,9 @@ final class CloudSync {
         let payload: [String: Any] = [
             "day": day,
             "client": "macos/1.0.0",
+            "deviceId": device.deviceId,
+            "deviceName": device.deviceName,
+            "platform": DeviceIdentity.platform,
             "keys": keys.map { [
                 "keyCode": $0.keyCode,
                 "keyName": $0.keyName,
