@@ -5,6 +5,16 @@ final class StatusBarController: NSObject {
     private let monitor: InputMonitor
     private let cloudSync: CloudSync
     private let statusItem: NSStatusItem
+    private let clientAuth = ClientAuthLogin()
+
+    /// Accessory controls for the sync settings alert (valid while the alert is open).
+    private weak var syncEnableButton: NSButton?
+    private weak var syncKeyField: NSTextField?
+    private weak var syncLoginButton: NSButton?
+    private weak var syncCancelLoginButton: NSButton?
+    private weak var syncLogoutButton: NSButton?
+    private weak var syncAccountLabel: NSTextField?
+    private weak var syncHintLabel: NSTextField?
 
     init(store: KeyCountStore, monitor: InputMonitor, cloudSync: CloudSync) {
         self.store = store
@@ -123,7 +133,7 @@ final class StatusBarController: NSObject {
         menu.addItem(syncStatus)
 
         let syncSettings = NSMenuItem(
-            title: "配置 API Key…",
+            title: "云同步设置…",
             action: #selector(configureSync),
             keyEquivalent: ","
         )
@@ -188,12 +198,12 @@ final class StatusBarController: NSObject {
 
         let alert = NSAlert()
         alert.messageText = "云同步设置"
-        alert.informativeText = "在网页注册后粘贴 API Key。仅上传按键次数，不上传输入内容。"
+        alert.informativeText = "可通过网页登录自动获取 API Key，或手动粘贴。仅上传按键次数，不上传输入内容。"
         alert.addButton(withTitle: "保存")
         alert.addButton(withTitle: "取消")
 
-        let width: CGFloat = 320
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 118))
+        let width: CGFloat = 340
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 176))
 
         let enableButton = NSButton(
             checkboxWithTitle: "启用云同步",
@@ -201,42 +211,190 @@ final class StatusBarController: NSObject {
             action: nil
         )
         enableButton.state = current.enabled ? .on : .off
-        enableButton.frame = NSRect(x: 0, y: 90, width: width, height: 22)
+        enableButton.frame = NSRect(x: 0, y: 150, width: width, height: 22)
         content.addSubview(enableButton)
 
         let serverLabel = NSTextField(labelWithString: "服务器  \(AppConfig.apiBaseURL)")
         serverLabel.font = .systemFont(ofSize: 12)
         serverLabel.textColor = .secondaryLabelColor
         serverLabel.lineBreakMode = .byTruncatingMiddle
-        serverLabel.frame = NSRect(x: 0, y: 64, width: width, height: 18)
+        serverLabel.frame = NSRect(x: 0, y: 126, width: width, height: 18)
         content.addSubview(serverLabel)
 
-        let keyLabel = NSTextField(labelWithString: "API Key")
-        keyLabel.font = .systemFont(ofSize: 12)
-        keyLabel.frame = NSRect(x: 0, y: 36, width: width, height: 16)
-        content.addSubview(keyLabel)
+        let loginButton = NSButton(
+            title: "通过网页登录",
+            target: self,
+            action: #selector(webLoginAction)
+        )
+        loginButton.bezelStyle = .rounded
+        loginButton.frame = NSRect(x: 0, y: 92, width: 120, height: 28)
+        content.addSubview(loginButton)
+
+        let cancelLoginButton = NSButton(
+            title: "取消",
+            target: self,
+            action: #selector(cancelWebLoginAction)
+        )
+        cancelLoginButton.bezelStyle = .rounded
+        cancelLoginButton.frame = NSRect(x: 128, y: 92, width: 64, height: 28)
+        cancelLoginButton.isHidden = true
+        content.addSubview(cancelLoginButton)
+
+        let logoutButton = NSButton(
+            title: "退出登录",
+            target: self,
+            action: #selector(logoutAction)
+        )
+        logoutButton.bezelStyle = .rounded
+        logoutButton.frame = NSRect(x: 128, y: 92, width: 80, height: 28)
+        content.addSubview(logoutButton)
+
+        let accountLabel = NSTextField(labelWithString: "")
+        accountLabel.font = .systemFont(ofSize: 12)
+        accountLabel.textColor = .secondaryLabelColor
+        accountLabel.lineBreakMode = .byTruncatingTail
+        accountLabel.frame = NSRect(x: 0, y: 70, width: width, height: 16)
+        content.addSubview(accountLabel)
+
+        let hintLabel = NSTextField(labelWithString: "或手动填写 API Key")
+        hintLabel.font = .systemFont(ofSize: 12)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.frame = NSRect(x: 0, y: 44, width: width, height: 16)
+        content.addSubview(hintLabel)
 
         let keyField = NSTextField(string: current.apiKey)
         keyField.placeholderString = "tp_…"
         keyField.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        keyField.frame = NSRect(x: 0, y: 4, width: width, height: 24)
+        keyField.frame = NSRect(x: 0, y: 12, width: width, height: 24)
         content.addSubview(keyField)
+
+        syncEnableButton = enableButton
+        syncKeyField = keyField
+        syncLoginButton = loginButton
+        syncCancelLoginButton = cancelLoginButton
+        syncLogoutButton = logoutButton
+        syncAccountLabel = accountLabel
+        syncHintLabel = hintLabel
+        refreshSyncAccessoryUI(config: current, loginInProgress: clientAuth.isInProgress)
 
         alert.accessoryView = content
 
         let response = alert.runModal()
+
+        // Closing the dialog cancels any in-flight browser login.
+        clientAuth.cancel()
+        clearSyncAccessoryRefs()
+
         guard response == .alertFirstButtonReturn else { return }
 
-        var next = current
+        var next = SyncConfig.load()
         next.enabled = enableButton.state == .on
         next.serverURL = AppConfig.apiBaseURL
-        next.apiKey = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pasted = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // If the user edited the key field away from the logged-in value, drop username.
+        if pasted != next.apiKey {
+            next.username = ""
+        }
+        next.apiKey = pasted
         next.save()
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.cloudSync.syncNow()
         }
         rebuildMenu()
+    }
+
+    @objc private func webLoginAction() {
+        guard let loginButton = syncLoginButton else { return }
+        loginButton.title = "等待网页授权…"
+        loginButton.isEnabled = false
+        syncCancelLoginButton?.isHidden = false
+        syncLogoutButton?.isHidden = true
+        syncAccountLabel?.stringValue = "请在浏览器中完成登录与授权"
+        syncAccountLabel?.textColor = .secondaryLabelColor
+
+        clientAuth.start { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let success):
+                var next = SyncConfig.load()
+                next.enabled = true
+                next.serverURL = AppConfig.apiBaseURL
+                next.apiKey = success.apiKey
+                next.username = success.username
+                next.save()
+
+                self.syncKeyField?.stringValue = success.apiKey
+                self.syncEnableButton?.state = .on
+                self.refreshSyncAccessoryUI(config: next, loginInProgress: false)
+
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    self?.cloudSync.syncNow()
+                }
+                self.rebuildMenu()
+
+            case .failure(let failure):
+                self.refreshSyncAccessoryUI(config: SyncConfig.load(), loginInProgress: false)
+                self.syncAccountLabel?.stringValue = failure.userMessage
+                self.syncAccountLabel?.textColor = .systemRed
+            }
+        }
+    }
+
+    @objc private func cancelWebLoginAction() {
+        clientAuth.cancel()
+        refreshSyncAccessoryUI(config: SyncConfig.load(), loginInProgress: false)
+        syncAccountLabel?.stringValue = "已取消登录"
+        syncAccountLabel?.textColor = .secondaryLabelColor
+    }
+
+    @objc private func logoutAction() {
+        var next = SyncConfig.load()
+        next.apiKey = ""
+        next.username = ""
+        next.save()
+        syncKeyField?.stringValue = ""
+        refreshSyncAccessoryUI(config: next, loginInProgress: false)
+        rebuildMenu()
+    }
+
+    private func refreshSyncAccessoryUI(config: SyncConfig, loginInProgress: Bool) {
+        let hasKey = !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let loggedInName = config.username.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if loginInProgress {
+            syncLoginButton?.title = "等待网页授权…"
+            syncLoginButton?.isEnabled = false
+            syncCancelLoginButton?.isHidden = false
+            syncLogoutButton?.isHidden = true
+            return
+        }
+
+        syncLoginButton?.title = "通过网页登录"
+        syncLoginButton?.isEnabled = true
+        syncCancelLoginButton?.isHidden = true
+        syncLogoutButton?.isHidden = !hasKey
+
+        if !loggedInName.isEmpty {
+            syncAccountLabel?.stringValue = "已登录：\(loggedInName)"
+            syncAccountLabel?.textColor = .secondaryLabelColor
+        } else if hasKey {
+            syncAccountLabel?.stringValue = "已保存 API Key"
+            syncAccountLabel?.textColor = .secondaryLabelColor
+        } else {
+            syncAccountLabel?.stringValue = ""
+        }
+        syncHintLabel?.stringValue = "或手动填写 API Key"
+    }
+
+    private func clearSyncAccessoryRefs() {
+        syncEnableButton = nil
+        syncKeyField = nil
+        syncLoginButton = nil
+        syncCancelLoginButton = nil
+        syncLogoutButton = nil
+        syncAccountLabel = nil
+        syncHintLabel = nil
     }
 
     @objc private func quit() {

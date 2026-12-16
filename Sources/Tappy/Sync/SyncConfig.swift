@@ -4,12 +4,34 @@ struct SyncConfig: Codable, Equatable {
     var enabled: Bool
     var serverURL: String
     var apiKey: String
+    /// Display name from web login; empty when the key was pasted manually.
+    var username: String
 
     static let `default` = SyncConfig(
         enabled: false,
         serverURL: AppConfig.apiBaseURL,
-        apiKey: ""
+        apiKey: "",
+        username: ""
     )
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, serverURL, apiKey, username
+    }
+
+    init(enabled: Bool, serverURL: String, apiKey: String, username: String = "") {
+        self.enabled = enabled
+        self.serverURL = serverURL
+        self.apiKey = apiKey
+        self.username = username
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        serverURL = try c.decode(String.self, forKey: .serverURL)
+        apiKey = try c.decode(String.self, forKey: .apiKey)
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+    }
 
     var normalizedBaseURL: String {
         let raw = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)

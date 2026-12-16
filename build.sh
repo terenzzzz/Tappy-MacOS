@@ -28,6 +28,8 @@ swiftc \
   -framework AppKit \
   -framework Carbon \
   -framework Network \
+  -framework CryptoKit \
+  -framework Security \
   -framework ApplicationServices \
   -framework CoreGraphics \
   -lsqlite3 \
@@ -45,7 +47,7 @@ chmod +x "$DIST_APP/Contents/MacOS/Tappy"
 
 if [[ -f "$ROOT/logo.jpeg" ]]; then
   echo "==> Generating icons from logo.jpeg"
-  "$ROOT/scripts/generate-icons.sh"
+  "$ROOT/scripts/generate-icons.sh" || echo "==> Warning: icon generation failed (continuing)"
 fi
 if [[ -d "$ROOT/Resources" ]]; then
   cp -R "$ROOT/Resources/." "$DIST_APP/Contents/Resources/"

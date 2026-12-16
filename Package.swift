@@ -12,6 +12,8 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("Network"),
+                .linkedFramework("CryptoKit"),
+                .linkedFramework("Security"),
                 .linkedLibrary("sqlite3")
             ]
         )
