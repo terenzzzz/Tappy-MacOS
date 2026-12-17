@@ -9,6 +9,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let clientAuth = ClientAuthLogin()
     private weak var keysMenuItem: NSMenuItem?
     private weak var mouseMenuItem: NSMenuItem?
+    private weak var updateMenuItem: NSMenuItem?
+    private weak var updateProgressLabel: NSTextField?
+    private weak var updateProgressBar: NSProgressIndicator?
+    private var showingDownloadProgress = false
 
     /// Accessory controls for the sync settings alert (valid while the alert is open).
     private weak var syncEnableButton: NSButton?
@@ -45,13 +49,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             self.refreshLiveCounts(keys: self.store.todayTotal, mouseClicks: clicks, mouseScroll: scroll)
         }
         monitor.onStateChange = { [weak self] in
-            self?.rebuildMenu()
+            self?.rebuildMenuUnlessUpdating()
         }
         cloudSync.onStateChange = { [weak self] in
-            self?.rebuildMenu()
+            self?.rebuildMenuUnlessUpdating()
         }
         updateChecker.onStateChange = { [weak self] in
-            self?.rebuildMenu()
+            self?.handleUpdateStateChange()
         }
 
         rebuildMenu()
@@ -65,8 +69,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         rebuildMenu()
     }
 
+    /// Avoid tearing down an open menu while an update is downloading/installing.
+    private func rebuildMenuUnlessUpdating() {
+        switch updateChecker.phase {
+        case .downloading, .installing:
+            return
+        default:
+            rebuildMenu()
+        }
+    }
+
     private func rebuildMenu() {
         let menu = NSMenu()
+
+        menu.addItem(makeHeaderMenuItem())
+        menu.addItem(.separator())
 
         let totalItem = makeInfoMenuItem(keysMenuTitle(store.todayTotal))
         menu.addItem(totalItem)
@@ -77,10 +94,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         )
         menu.addItem(mouseItem)
         mouseMenuItem = mouseItem
-
-        if let updateItem = makeUpdateMenuItem() {
-            menu.addItem(updateItem)
-        }
 
         menu.addItem(.separator())
 
@@ -192,12 +205,122 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             mouseClicks: store.todayMouseClicks,
             mouseScroll: store.todayMouseScroll
         )
+        // Custom NSMenuItem.view does not auto-expand; stretch to full menu width so
+        // trailing text lines up with ⌘ shortcuts on standard items.
+        syncCustomMenuViewWidths(in: menu)
+        DispatchQueue.main.async { [weak self] in
+            self?.syncCustomMenuViewWidths(in: menu)
+        }
+    }
+
+    private func syncCustomMenuViewWidths(in menu: NSMenu) {
+        let width = menu.size.width
+        guard width > 1 else { return }
+        for item in menu.items {
+            guard let view = item.view else { continue }
+            if abs(view.frame.width - width) > 0.5 {
+                view.setFrameSize(NSSize(width: width, height: view.frame.height))
+            }
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
     }
 
     private func refreshLiveCounts(keys: Int, mouseClicks: Int, mouseScroll: Int) {
-        statusItem.button?.title = statusTitle(keys: keys, mouseClicks: mouseClicks)
+        statusItem.button?.title = composedStatusTitle(keys: keys, mouseClicks: mouseClicks)
         setInfoMenuItemTitle(keysMenuItem, keysMenuTitle(keys))
         setInfoMenuItemTitle(mouseMenuItem, mouseMenuTitle(clicks: mouseClicks, scroll: mouseScroll))
+    }
+
+    private func handleUpdateStateChange() {
+        switch updateChecker.phase {
+        case .downloading(let version, let fraction):
+            // Prefer in-place updates so an open menu stays open.
+            if showingDownloadProgress, updateProgressLabel != nil, updateProgressBar != nil {
+                applyDownloadProgress(version: version, fraction: fraction)
+            } else if updateMenuItem?.menu != nil {
+                replaceUpdateItemWithProgress(version: version, fraction: fraction)
+            } else {
+                rebuildMenu()
+            }
+            statusItem.button?.title = composedStatusTitle(
+                keys: store.todayTotal,
+                mouseClicks: store.todayMouseClicks
+            )
+        case .installing(let version):
+            if updateMenuItem?.menu != nil, updateProgressLabel != nil {
+                applyInstallingState(version: version)
+            } else {
+                showingDownloadProgress = false
+                rebuildMenu()
+            }
+            statusItem.button?.title = composedStatusTitle(
+                keys: store.todayTotal,
+                mouseClicks: store.todayMouseClicks
+            )
+        default:
+            showingDownloadProgress = false
+            updateProgressLabel = nil
+            updateProgressBar = nil
+            rebuildMenu()
+            statusItem.button?.title = composedStatusTitle(
+                keys: store.todayTotal,
+                mouseClicks: store.todayMouseClicks
+            )
+        }
+    }
+
+    private func composedStatusTitle(keys: Int, mouseClicks: Int) -> String {
+        switch updateChecker.phase {
+        case .downloading(_, let fraction):
+            if let fraction {
+                return "↓\(Int((fraction * 100).rounded()))%"
+            }
+            return "↓…"
+        case .installing:
+            return "安装中…"
+        default:
+            return statusTitle(keys: keys, mouseClicks: mouseClicks)
+        }
+    }
+
+    private func applyDownloadProgress(version: String, fraction: Double?) {
+        updateProgressBar?.isHidden = false
+        if let fraction {
+            let percent = Int((fraction * 100).rounded())
+            updateProgressLabel?.stringValue = "下载 \(version)… \(percent)%"
+            updateProgressBar?.isIndeterminate = false
+            updateProgressBar?.stopAnimation(nil)
+            updateProgressBar?.doubleValue = fraction
+        } else {
+            updateProgressLabel?.stringValue = "下载 \(version)…"
+            updateProgressBar?.isIndeterminate = true
+            updateProgressBar?.startAnimation(nil)
+        }
+        updateProgressLabel?.superview?.needsLayout = true
+    }
+
+    private func applyInstallingState(version: String) {
+        updateProgressLabel?.stringValue = "安装 \(version)…"
+        updateProgressLabel?.textColor = .systemRed
+        if let bar = updateProgressBar {
+            bar.isIndeterminate = false
+            bar.stopAnimation(nil)
+            bar.doubleValue = 1
+        }
+        updateProgressLabel?.superview?.needsLayout = true
+    }
+
+    /// Swap the existing header row to a progress view without rebuilding the menu.
+    private func replaceUpdateItemWithProgress(version: String, fraction: Double?) {
+        guard let item = updateMenuItem else { return }
+        let view = makeHeaderProgressView(version: version, fraction: fraction)
+        item.isEnabled = false
+        item.title = ""
+        item.action = nil
+        item.target = nil
+        item.view = view
+        showingDownloadProgress = true
     }
 
     /// Black label text that aligns with system items; action is a no-op.
@@ -229,10 +352,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         item?.attributedTitle = Self.menuLabel(title)
     }
 
-    private static func menuLabel(_ title: String) -> NSAttributedString {
+    private static func menuLabel(_ title: String, color: NSColor = .labelColor) -> NSAttributedString {
         NSAttributedString(string: title, attributes: [
             .font: NSFont.menuFont(ofSize: 0),
-            .foregroundColor: NSColor.labelColor
+            .foregroundColor: color
         ])
     }
 
@@ -287,35 +410,102 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func installUpdateAction() {
+        // Show progress immediately in the open menu (custom view click does not dismiss).
+        if let version = updateChecker.uiVersion {
+            replaceUpdateItemWithProgress(version: version, fraction: 0)
+            statusItem.button?.title = "↓0%"
+        }
         updateChecker.installPendingUpdate()
     }
 
-    private func makeUpdateMenuItem() -> NSMenuItem? {
+    /// Top menu row: version on the left; update action / progress on the right.
+    private func makeHeaderMenuItem() -> NSMenuItem {
+        showingDownloadProgress = false
+        updateProgressLabel = nil
+        updateProgressBar = nil
+        updateMenuItem = nil
+
+        let versionText = "Tappy \(AppVersion.current)"
         switch updateChecker.phase {
         case .idle, .checking:
-            return nil
+            return makeInfoMenuItem(versionText)
         case .available(let release):
-            let item = NSMenuItem(
-                title: "有新版本 \(release.version) — 点击更新",
-                action: #selector(installUpdateAction),
-                keyEquivalent: ""
+            let item = makeVersionActionRow(
+                versionText: versionText,
+                actionText: "有新版本 \(release.version) — 点击更新",
+                clickable: true
             )
-            item.target = self
+            updateMenuItem = item
             return item
-        case .downloading(let version, _):
-            return makeInfoMenuItem("正在下载 \(version)…")
+        case .downloading(let version, let fraction):
+            let item = NSMenuItem()
+            item.isEnabled = false
+            item.view = makeHeaderProgressView(version: version, fraction: fraction)
+            updateMenuItem = item
+            showingDownloadProgress = true
+            return item
         case .installing(let version):
-            return makeInfoMenuItem("正在安装 \(version)…")
-        case .failed(let message):
-            let item = NSMenuItem(
-                title: "更新失败 — 点击重试",
-                action: #selector(installUpdateAction),
-                keyEquivalent: ""
+            let item = makeVersionActionRow(
+                versionText: versionText,
+                actionText: "正在安装 \(version)…",
+                clickable: false
             )
-            item.target = self
+            updateMenuItem = item
+            return item
+        case .failed(let message):
+            let item = makeVersionActionRow(
+                versionText: versionText,
+                actionText: "更新失败 — 点击重试",
+                clickable: true
+            )
             item.toolTip = message
+            updateMenuItem = item
             return item
         }
+    }
+
+    /// Insets inside the full-width custom view.
+    /// Standard NSMenuItem titles sit after the state/checkmark column (~20pt+);
+    /// key equivalents keep ~16–20pt from the trailing edge. Custom views draw
+    /// edge-to-edge for highlight, so text needs these larger insets to match.
+    private static let menuPadLeading: CGFloat = 22
+    private static let menuPadTrailing: CGFloat = 18
+    private static let menuViewWidth: CGFloat = 300
+
+    /// One row: version (leading) + action (trailing). Layout in `layout()` so NSMenu width changes stay aligned.
+    private func makeVersionActionRow(versionText: String, actionText: String, clickable: Bool) -> NSMenuItem {
+        let row = HeaderMenuRowView(
+            frame: NSRect(x: 0, y: 0, width: Self.menuViewWidth, height: 22),
+            versionText: versionText,
+            actionText: actionText,
+            padLeading: Self.menuPadLeading,
+            padTrailing: Self.menuPadTrailing
+        )
+        row.autoresizingMask = [.width]
+        if clickable {
+            row.onClick = { [weak self] in
+                self?.installUpdateAction()
+            }
+            row.toolTip = "点击更新"
+        }
+
+        let item = NSMenuItem()
+        item.view = row
+        return item
+    }
+
+    private func makeHeaderProgressView(version: String, fraction: Double?) -> NSView {
+        let row = HeaderMenuProgressView(
+            frame: NSRect(x: 0, y: 0, width: Self.menuViewWidth, height: 40),
+            versionText: "Tappy \(AppVersion.current)",
+            padLeading: Self.menuPadLeading,
+            padTrailing: Self.menuPadTrailing
+        )
+        row.autoresizingMask = [.width]
+        updateProgressLabel = row.statusLabel
+        updateProgressBar = row.progressBar
+        applyDownloadProgress(version: version, fraction: fraction)
+        return row
     }
 
     @objc private func syncNowAction() {
@@ -564,5 +754,212 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             ?? NSImage(size: NSSize(width: 18, height: 18))
         fallback.isTemplate = true
         return fallback
+    }
+}
+
+/// Header row with space-between layout. Uses `layout()` because NSMenu resizes item views by frame.
+private final class HeaderMenuRowView: NSView {
+    var onClick: (() -> Void)?
+    private let versionLabel: NSTextField
+    private let actionLabel: NSTextField
+    private let padLeading: CGFloat
+    private let padTrailing: CGFloat
+    private var hovered = false
+    private let versionColor = NSColor.labelColor
+    private let actionColor = NSColor.systemRed
+
+    init(
+        frame: NSRect,
+        versionText: String,
+        actionText: String,
+        padLeading: CGFloat,
+        padTrailing: CGFloat
+    ) {
+        self.padLeading = padLeading
+        self.padTrailing = padTrailing
+        versionLabel = NSTextField(labelWithString: versionText)
+        versionLabel.font = .menuFont(ofSize: 0)
+        versionLabel.textColor = versionColor
+        versionLabel.lineBreakMode = .byTruncatingTail
+
+        actionLabel = NSTextField(labelWithString: actionText)
+        actionLabel.font = .menuFont(ofSize: 0)
+        actionLabel.textColor = actionColor
+        actionLabel.alignment = .right
+        actionLabel.lineBreakMode = .byTruncatingTail
+
+        super.init(frame: frame)
+        addSubview(versionLabel)
+        addSubview(actionLabel)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 300, height: 22) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncWidthToEnclosingMenu()
+    }
+
+    private func syncWidthToEnclosingMenu() {
+        guard let menu = enclosingMenuItem?.menu else { return }
+        let width = menu.size.width
+        guard width > 1, abs(frame.width - width) > 0.5 else { return }
+        setFrameSize(NSSize(width: width, height: frame.height))
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        syncWidthToEnclosingMenu()
+
+        let labelH: CGFloat = 18
+        let y = (bounds.height - labelH) / 2
+        let gap: CGFloat = 10
+        let contentW = max(0, bounds.width - padLeading - padTrailing)
+
+        versionLabel.sizeToFit()
+        actionLabel.sizeToFit()
+        var actionW = min(actionLabel.bounds.width, contentW * 0.75)
+        var versionW = min(versionLabel.bounds.width, contentW - actionW - gap)
+        if versionW + actionW + gap > contentW {
+            versionW = min(versionLabel.bounds.width, contentW * 0.32)
+            actionW = max(0, contentW - versionW - gap)
+        }
+
+        versionLabel.frame = NSRect(x: padLeading, y: y, width: versionW, height: labelH)
+        actionLabel.frame = NSRect(
+            x: bounds.width - padTrailing - actionW,
+            y: y,
+            width: actionW,
+            height: labelH
+        )
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard onClick != nil else { return }
+        hovered = true
+        versionLabel.textColor = .selectedMenuItemTextColor
+        actionLabel.textColor = .selectedMenuItemTextColor
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        versionLabel.textColor = versionColor
+        actionLabel.textColor = actionColor
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovered {
+            NSColor.controlAccentColor.setFill()
+            bounds.fill()
+        }
+        super.draw(dirtyRect)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        onClick == nil ? super.hitTest(point) : (bounds.contains(point) ? self : nil)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseUp(with event: NSEvent) {
+        onClick?()
+    }
+}
+
+/// Download/install progress under the same padded space-between header.
+private final class HeaderMenuProgressView: NSView {
+    let statusLabel: NSTextField
+    let progressBar: NSProgressIndicator
+    private let versionLabel: NSTextField
+    private let padLeading: CGFloat
+    private let padTrailing: CGFloat
+
+    init(frame: NSRect, versionText: String, padLeading: CGFloat, padTrailing: CGFloat) {
+        self.padLeading = padLeading
+        self.padTrailing = padTrailing
+        versionLabel = NSTextField(labelWithString: versionText)
+        versionLabel.font = .menuFont(ofSize: 0)
+        versionLabel.textColor = .labelColor
+        versionLabel.lineBreakMode = .byTruncatingTail
+
+        statusLabel = NSTextField(labelWithString: "")
+        statusLabel.font = .menuFont(ofSize: 0)
+        statusLabel.textColor = .systemRed
+        statusLabel.alignment = .right
+        statusLabel.lineBreakMode = .byTruncatingTail
+
+        progressBar = NSProgressIndicator()
+        progressBar.style = .bar
+        progressBar.controlSize = .small
+        progressBar.isDisplayedWhenStopped = true
+        progressBar.minValue = 0
+        progressBar.maxValue = 1
+
+        super.init(frame: frame)
+        addSubview(versionLabel)
+        addSubview(statusLabel)
+        addSubview(progressBar)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 300, height: 40) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncWidthToEnclosingMenu()
+    }
+
+    private func syncWidthToEnclosingMenu() {
+        guard let menu = enclosingMenuItem?.menu else { return }
+        let width = menu.size.width
+        guard width > 1, abs(frame.width - width) > 0.5 else { return }
+        setFrameSize(NSSize(width: width, height: frame.height))
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        syncWidthToEnclosingMenu()
+
+        let labelH: CGFloat = 18
+        let gap: CGFloat = 10
+        let contentW = max(0, bounds.width - padLeading - padTrailing)
+
+        versionLabel.sizeToFit()
+        statusLabel.sizeToFit()
+        var statusW = min(max(statusLabel.bounds.width, 80), contentW * 0.75)
+        var versionW = min(versionLabel.bounds.width, contentW - statusW - gap)
+        if versionW + statusW + gap > contentW {
+            versionW = min(versionLabel.bounds.width, contentW * 0.32)
+            statusW = max(0, contentW - versionW - gap)
+        }
+
+        versionLabel.frame = NSRect(x: padLeading, y: 20, width: versionW, height: labelH)
+        statusLabel.frame = NSRect(
+            x: bounds.width - padTrailing - statusW,
+            y: 20,
+            width: statusW,
+            height: labelH
+        )
+        progressBar.frame = NSRect(x: padLeading, y: 6, width: contentW, height: 10)
     }
 }

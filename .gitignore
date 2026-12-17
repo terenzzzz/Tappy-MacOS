@@ -1,7 +1,9 @@
 .DS_Store
 .env
 .env.local
+.notarize.env
 !.env.example
+!.notarize.env.example
 
 .build/
 .icon-build/

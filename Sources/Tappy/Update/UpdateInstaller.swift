@@ -59,12 +59,40 @@ enum UpdateInstaller {
         }
 
         if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
+            // Overwrite in place (path-stable). Delete+replace can confuse LaunchServices/TCC.
+            let replace = try run("/usr/bin/ditto", [staged.path, destination.path])
+            try? FileManager.default.removeItem(at: staged)
+            guard replace.status == 0 else {
+                throw UpdateInstallerError.installFailed(replace.output.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        } else {
+            try FileManager.default.moveItem(at: staged, to: destination)
         }
-        try FileManager.default.moveItem(at: staged, to: destination)
 
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", destination.path])
         return destination
+    }
+
+    /// Relaunch after this process exits — opening then terminating immediately often fails
+    /// because the running bundle was just overwritten.
+    static func relaunchAfterExit(appAt appURL: URL) {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let escaped = appURL.path.replacingOccurrences(of: "'", with: "'\\''")
+        let script = """
+        while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.1; done
+        /bin/sleep 0.2
+        /usr/bin/open '\(escaped)'
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            NSLog("Tappy relaunch helper failed: %@", error.localizedDescription)
+        }
     }
 
     /// Prefer the running bundle when it is `Tappy.app`; otherwise `/Applications/Tappy.app`.

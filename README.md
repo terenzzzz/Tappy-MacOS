@@ -28,18 +28,30 @@ TAPPY_API_BASE_URL=http://127.0.0.1:3847
 
 ## 构建与运行
 
+不需要 Apple Developer ID / 公证。构建使用稳定自签证书 `Tappy Code Signing`，这样普通用户授权一次「辅助功能」后，应用内更新一般不会丢权限。
+
 ```bash
-chmod +x build.sh
+chmod +x build.sh scripts/*.sh
 ./build.sh
 open dist/Tappy.app
 ```
 
-安装包输出：
+输出：
 
 - `dist/Tappy.app`
-- `dist/Tappy-1.1.0.dmg`（以及符号链接 `dist/Tappy.dmg`）
+- `dist/Tappy-x.y.z.dmg`（以及符号链接 `dist/Tappy.dmg`）
+
+证书材料在 `~/.tappy-signing/`（首次构建自动生成）。**发版后不要重新生成**，否则用户的辅助功能授权会失效；换机器构建时把该目录拷过去即可。
 
 安装：打开 DMG，将 Tappy 拖到 Applications。
+
+### 普通用户首次打开
+
+自签包会被 Gatekeeper 提示，按下面做一次即可：
+
+1. **右键** Tappy → **打开** → 确认打开  
+2. **系统设置 → 隐私与安全性 → 辅助功能** 开启 Tappy  
+3. 之后应用内更新会覆盖安装并自动重启，一般无需再授权
 
 ## 权限
 
@@ -91,7 +103,11 @@ open dist/Tappy.app
 
 ## 应用内更新
 
-启动后会检查 `GET /api/v1/releases/latest?platform=macos`。有新版本时菜单顶部显示「有新版本 x.y.z — 点击更新」，点击后下载安装包并覆盖当前 `.app`，然后自动重启。
+当前版本：**1.1.5**。
+
+启动后会检查 `GET /api/v1/releases/latest?platform=macos`。有新版本时，菜单第一行左侧为当前版本、右侧为红色「有新版本 x.y.z — 点击更新」（整行可点，菜单不关闭）。下载时显示进度条与百分比，菜单栏标题也会变为 `↓42%`；安装完成后等待进程退出再自动打开新版本。
+
+发版包需用同一 `Tappy Code Signing` 证书签名（见上方构建说明），否则用户可能需重新授予辅助功能权限。
 
 后端需配置 `RELEASE_MACOS_VERSION` / `RELEASE_MACOS_URL`（可选 `RELEASE_MACOS_NOTES`）。
 

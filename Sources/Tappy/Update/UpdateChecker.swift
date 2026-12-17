@@ -17,13 +17,46 @@ enum UpdatePhase: Equatable {
 }
 
 /// Polls `GET /api/v1/releases/latest?platform=macos` and drives download/install.
-final class UpdateChecker {
+final class UpdateChecker: NSObject, URLSessionDownloadDelegate {
     private let queue = DispatchQueue(label: "com.tappy.update", qos: .utility)
     private var timer: DispatchSourceTimer?
     private(set) var phase: UpdatePhase = .idle
     private var pending: AppRelease?
 
+    private lazy var downloadSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        let opQueue = OperationQueue()
+        opQueue.name = "com.tappy.update.session"
+        opQueue.maxConcurrentOperationCount = 1
+        return URLSession(configuration: config, delegate: self, delegateQueue: opQueue)
+    }()
+
+    private var activeRelease: AppRelease?
+    private var downloadDestination: URL?
+    private var downloadWorkDirectory: URL?
+    private var downloadError: String?
+    private var lastReportedFraction: Double = -1
+    private var lastProgressReportAt: CFAbsoluteTime = 0
+
     var onStateChange: (() -> Void)?
+
+    /// Version string for in-progress / retry UI (available, downloading, installing, or last pending).
+    var uiVersion: String? {
+        switch phase {
+        case .available(let release):
+            return release.version
+        case .downloading(let version, _):
+            return version
+        case .installing(let version):
+            return version
+        case .failed:
+            return pending?.version
+        case .idle, .checking:
+            return pending?.version
+        }
+    }
 
     func start() {
         stop()
@@ -62,7 +95,7 @@ final class UpdateChecker {
                 release = nil
             }
             guard let release else { return }
-            self.downloadAndInstall(release)
+            self.beginDownload(release)
         }
     }
 
@@ -149,8 +182,13 @@ final class UpdateChecker {
         NSLog("Tappy update available: %@ → %@", AppVersion.current, release.version)
     }
 
-    private func downloadAndInstall(_ release: AppRelease) {
-        setPhase(.downloading(version: release.version, fraction: nil))
+    private func beginDownload(_ release: AppRelease) {
+        switch phase {
+        case .downloading, .installing:
+            return
+        default:
+            break
+        }
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("tappy-update-\(UUID().uuidString)", isDirectory: true)
@@ -164,44 +202,51 @@ final class UpdateChecker {
         let ext = release.url.pathExtension.lowercased().isEmpty ? "dmg" : release.url.pathExtension.lowercased()
         let packageURL = tempDir.appendingPathComponent("Tappy-update.\(ext)")
 
-        let sem = DispatchSemaphore(value: 0)
-        var downloadError: String?
+        activeRelease = release
+        downloadDestination = packageURL
+        downloadWorkDirectory = tempDir
+        downloadError = nil
+        lastReportedFraction = -1
+        lastProgressReportAt = 0
+        setPhase(.downloading(version: release.version, fraction: 0))
 
-        let task = URLSession.shared.downloadTask(with: release.url) { location, response, error in
-            defer { sem.signal() }
-            if let error {
-                downloadError = error.localizedDescription
-                return
-            }
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code > 0 && (code < 200 || code >= 300) {
-                downloadError = "下载失败 (\(code))"
-                return
-            }
-            guard let location else {
-                downloadError = "下载失败"
-                return
-            }
-            do {
-                if FileManager.default.fileExists(atPath: packageURL.path) {
-                    try FileManager.default.removeItem(at: packageURL)
-                }
-                try FileManager.default.moveItem(at: location, to: packageURL)
-            } catch {
-                downloadError = "保存安装包失败"
-            }
+        var request = URLRequest(url: release.url)
+        request.setValue("Tappy/\(AppVersion.current) (macOS)", forHTTPHeaderField: "User-Agent")
+        downloadSession.downloadTask(with: request).resume()
+    }
+
+    private func finishDownload() {
+        let release = activeRelease
+        let packageURL = downloadDestination
+        let tempDir = downloadWorkDirectory
+        let error = downloadError
+
+        activeRelease = nil
+        downloadDestination = nil
+        downloadWorkDirectory = nil
+        downloadError = nil
+
+        guard let release, let packageURL, let tempDir else {
+            setPhase(.failed("无法下载更新"))
+            return
         }
-        task.resume()
-        _ = sem.wait(timeout: .now() + 600)
 
-        if let downloadError {
-            NSLog("Tappy update download failed: %@", downloadError)
+        if let error {
+            NSLog("Tappy update download failed: %@", error)
             try? FileManager.default.removeItem(at: tempDir)
             pending = release
             setPhase(.failed("无法下载更新"))
             return
         }
 
+        guard FileManager.default.fileExists(atPath: packageURL.path) else {
+            try? FileManager.default.removeItem(at: tempDir)
+            pending = release
+            setPhase(.failed("无法下载更新"))
+            return
+        }
+
+        setPhase(.downloading(version: release.version, fraction: 1))
         setPhase(.installing(version: release.version))
 
         do {
@@ -210,14 +255,93 @@ final class UpdateChecker {
             pending = nil
             setPhase(.idle)
             NSLog("Tappy update installed to %@", appURL.path)
+            UpdateInstaller.relaunchAfterExit(appAt: appURL)
             DispatchQueue.main.async {
-                NSWorkspace.shared.open(appURL)
                 NSApp.terminate(nil)
             }
         } catch {
             NSLog("Tappy update install failed: %@", error.localizedDescription)
             try? FileManager.default.removeItem(at: tempDir)
+            pending = release
             setPhase(.failed(error.localizedDescription))
+        }
+    }
+
+    private func reportDownloadProgress(_ fraction: Double) {
+        guard let version = activeRelease?.version else { return }
+        let clamped = min(max(fraction, 0), 1)
+        let now = CFAbsoluteTimeGetCurrent()
+        let delta = clamped - lastReportedFraction
+        // Throttle UI churn: ≥1% change or ≥0.25s, always report first / complete.
+        let shouldReport =
+            lastReportedFraction < 0
+            || clamped >= 1
+            || delta >= 0.01
+            || now - lastProgressReportAt >= 0.25
+        guard shouldReport else { return }
+        lastReportedFraction = clamped
+        lastProgressReportAt = now
+        setPhase(.downloading(version: version, fraction: clamped))
+    }
+
+    // MARK: - URLSessionDownloadDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if totalBytesExpectedToWrite > 0 {
+                self.reportDownloadProgress(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+                return
+            }
+            // Unknown Content-Length: show an indeterminate bar once.
+            guard let version = self.activeRelease?.version else { return }
+            if case .downloading(_, .none) = self.phase { return }
+            self.setPhase(.downloading(version: version, fraction: nil))
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Destination is set before the task starts and cleared only after completion.
+        guard let destination = downloadDestination else {
+            queue.async { [weak self] in self?.downloadError = "下载失败" }
+            return
+        }
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            // Must copy before this method returns — temp file is deleted after.
+            try FileManager.default.copyItem(at: location, to: destination)
+            queue.async { [weak self] in
+                self?.reportDownloadProgress(1)
+            }
+        } catch {
+            queue.async { [weak self] in
+                self?.downloadError = "保存安装包失败"
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let statusCode = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        queue.async { [weak self] in
+            guard let self else { return }
+            if let error {
+                self.downloadError = error.localizedDescription
+            } else if statusCode > 0 && (statusCode < 200 || statusCode >= 300) {
+                self.downloadError = "下载失败 (\(statusCode))"
+            }
+            self.finishDownload()
         }
     }
 

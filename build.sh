@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
+# Build Tappy.app + DMG for ordinary users — no Apple Developer ID required.
+#
+# Uses a stable self-signed "Tappy Code Signing" identity so Accessibility grants
+# survive auto-updates. (Ad-hoc signing would reset permission every release.)
+#
+#   ./build.sh
+#   TAPPY_SIGN_IDENTITY="…" ./build.sh   # optional override
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 DIST_APP="$ROOT/dist/Tappy.app"
 BIN_DIR="$ROOT/.build/release"
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      sed -n '2,10p' "$0"
+      exit 0
+      ;;
+  esac
+done
 
 export SDKROOT="${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 if [[ ! -d "$SDKROOT" ]]; then
@@ -74,8 +90,23 @@ else
   echo "==> No tappy-web/dist found; local dashboard will use built-in fallback page"
 fi
 
-codesign --force --sign - --identifier com.tappy.app "$DIST_APP/Contents/MacOS/Tappy"
-codesign --force --sign - --identifier com.tappy.app "$DIST_APP"
+chmod +x "$ROOT/scripts/ensure-signing-identity.sh" 2>/dev/null || true
+SIGN_IDENTITY="$("$ROOT/scripts/ensure-signing-identity.sh")" || exit $?
+SIGN_IDENTITY="$(printf '%s\n' "$SIGN_IDENTITY" | tr -d '\r' | sed '/^$/d' | tail -n 1)"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  echo "==> Error: empty signing identity" >&2
+  exit 1
+fi
+
+echo "==> Signing with stable identity: $SIGN_IDENTITY"
+# Fixed bundle id + same cert across releases keeps Accessibility grants after auto-update.
+codesign --force --sign "$SIGN_IDENTITY" --identifier com.tappy.app \
+  "$DIST_APP/Contents/MacOS/Tappy"
+codesign --force --sign "$SIGN_IDENTITY" --identifier com.tappy.app \
+  "$DIST_APP"
+echo "==> Designated requirement:"
+codesign -d -r- "$DIST_APP" 2>&1 | sed -n '1,8p' || true
+codesign --verify --verbose=2 "$DIST_APP" || true
 
 VERSION="$(
   /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Info.plist" 2>/dev/null || echo '1.0.0'
@@ -101,5 +132,10 @@ rm -rf "$DMG_STAGE"
 echo ""
 echo "Done: $DIST_APP"
 echo "DMG:  $DMG_PATH"
-echo "Run with: open \"$DIST_APP\""
-echo "Install:  open \"$DMG_PATH\"  # drag Tappy → Applications"
+echo "Signed with: $SIGN_IDENTITY"
+echo "Run:     open \"$DIST_APP\""
+echo "Install: open \"$DMG_PATH\"  # drag Tappy → Applications"
+echo ""
+echo "First launch on a new Mac: right-click Tappy → Open (Gatekeeper)."
+echo "Then enable Accessibility once; later auto-updates keep that grant if every"
+echo "release is signed with the same \"$SIGN_IDENTITY\" cert (~/.tappy-signing)."
