@@ -37,7 +37,7 @@ open dist/Tappy.app
 安装包输出：
 
 - `dist/Tappy.app`
-- `dist/Tappy-1.0.0.dmg`（以及符号链接 `dist/Tappy.dmg`）
+- `dist/Tappy-1.1.0.dmg`（以及符号链接 `dist/Tappy.dmg`）
 
 安装：打开 DMG，将 Tappy 拖到 Applications。
 
