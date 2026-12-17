@@ -6,6 +6,11 @@ final class InputMonitor {
     private let store: KeyCountStore
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var lastMouseLocation: CGPoint?
+    private var distanceRemainder: CGFloat = 0
+    /// Batched in the tap callback so mouseMoved does not flood the store queue / disable the tap.
+    private var pendingDistancePx: Int = 0
+    private var distanceFlushTimer: DispatchSourceTimer?
     private(set) var isRunning = false
     private(set) var isPaused = false
     private(set) var lastError: String?
@@ -30,8 +35,15 @@ final class InputMonitor {
             return false
         }
 
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
-            | CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+        let eventTypes: [CGEventType] = [
+            .keyDown, .flagsChanged,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            .scrollWheel,
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged
+        ]
+        let mask = eventTypes.reduce(CGEventMask(0)) { partial, type in
+            partial | CGEventMask(1 << type.rawValue)
+        }
 
         let callback: CGEventTapCallBack = { proxy, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
@@ -45,11 +57,17 @@ final class InputMonitor {
                 return Unmanaged.passUnretained(event)
             }
 
-            guard !monitor.isPaused else {
+            if monitor.isPaused {
+                // Keep cursor baseline so resume does not invent a large jump.
+                if inputMonitorIsMouseMotion(type) {
+                    monitor.lastMouseLocation = event.location
+                    monitor.distanceRemainder = 0
+                }
                 return Unmanaged.passUnretained(event)
             }
 
-            if type == .keyDown {
+            switch type {
+            case .keyDown:
                 // Ignore key-repeat so long-press does not inflate counts.
                 if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                     let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
@@ -58,12 +76,42 @@ final class InputMonitor {
                         monitor.store.recordCombo(id: combo.id, name: combo.name)
                     }
                 }
-            } else if type == .flagsChanged {
+
+            case .flagsChanged:
                 // Modifier key down edges only (ignore release).
                 let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
                 if keyMonitorModifierIsDown(event: event, keyCode: keyCode) {
                     monitor.store.record(keyCode: keyCode)
                 }
+
+            case .leftMouseDown:
+                monitor.store.recordMouseClick(button: .left)
+
+            case .rightMouseDown:
+                monitor.store.recordMouseClick(button: .right)
+
+            case .otherMouseDown:
+                // macOS: 2 = middle, 3 = back, 4 = forward (matches Windows XBUTTON1/2), 5+ = other.
+                let button = event.getIntegerValueField(.mouseEventButtonNumber)
+                let kind: MouseClickButton
+                switch button {
+                case 2: kind = .middle
+                case 3: kind = .back
+                case 4: kind = .forward
+                default: kind = .other
+                }
+                monitor.store.recordMouseClick(button: kind)
+
+            case .scrollWheel:
+                if let up = inputMonitorScrollIsUp(event) {
+                    monitor.store.recordMouseScroll(up: up)
+                }
+
+            case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+                monitor.recordMouseMotion(at: event.location)
+
+            default:
+                break
             }
 
             return Unmanaged.passUnretained(event)
@@ -91,7 +139,7 @@ final class InputMonitor {
         }
 
         guard let tap = created else {
-            lastError = "无法创建按键监听（请检查辅助功能 / 输入监控权限）"
+            lastError = "无法创建输入监听（请检查辅助功能 / 输入监控权限）"
             NSLog("Tappy: failed to create event tap")
             onStateChange?()
             return false
@@ -105,12 +153,18 @@ final class InputMonitor {
         CGEvent.tapEnable(tap: tap, enable: true)
         isRunning = true
         isPaused = false
+        lastMouseLocation = nil
+        distanceRemainder = 0
+        pendingDistancePx = 0
+        startDistanceFlushTimer()
         lastError = nil
         onStateChange?()
         return true
     }
 
     func stop() {
+        flushPendingDistance()
+        stopDistanceFlushTimer()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
@@ -119,20 +173,92 @@ final class InputMonitor {
         }
         eventTap = nil
         runLoopSource = nil
+        lastMouseLocation = nil
+        distanceRemainder = 0
         isRunning = false
         onStateChange?()
     }
 
     func togglePaused() {
         isPaused.toggle()
+        if isPaused {
+            flushPendingDistance()
+            lastMouseLocation = nil
+            distanceRemainder = 0
+        }
         onStateChange?()
     }
 
     func setPaused(_ paused: Bool) {
         isPaused = paused
+        if paused {
+            flushPendingDistance()
+            lastMouseLocation = nil
+            distanceRemainder = 0
+        }
         onStateChange?()
     }
 
+    private func recordMouseMotion(at location: CGPoint) {
+        defer { lastMouseLocation = location }
+        guard let previous = lastMouseLocation else { return }
+        let dx = location.x - previous.x
+        let dy = location.y - previous.y
+        let distance = hypot(dx, dy) + distanceRemainder
+        let whole = Int(distance)
+        distanceRemainder = distance - CGFloat(whole)
+        if whole > 0 {
+            pendingDistancePx += whole
+            // Flush early if a large move batches up, so distance stays timely without per-event store hops.
+            if pendingDistancePx >= 64 {
+                flushPendingDistance()
+            }
+        }
+    }
+
+    private func startDistanceFlushTimer() {
+        stopDistanceFlushTimer()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        timer.setEventHandler { [weak self] in
+            self?.flushPendingDistance()
+        }
+        timer.resume()
+        distanceFlushTimer = timer
+    }
+
+    private func stopDistanceFlushTimer() {
+        distanceFlushTimer?.cancel()
+        distanceFlushTimer = nil
+    }
+
+    private func flushPendingDistance() {
+        let pixels = pendingDistancePx
+        guard pixels > 0 else { return }
+        pendingDistancePx = 0
+        store.recordMouseDistance(pixels: pixels)
+    }
+
+}
+
+private func inputMonitorIsMouseMotion(_ type: CGEventType) -> Bool {
+    switch type {
+    case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+        return true
+    default:
+        return false
+    }
+}
+
+/// Trackpads often report 0 line delta and only pixel/fixed-point deltas.
+private func inputMonitorScrollIsUp(_ event: CGEvent) -> Bool? {
+    let point = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+    if point != 0 { return point > 0 }
+    let fixed = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+    if fixed != 0 { return fixed > 0 }
+    let lines = event.getDoubleValueField(.scrollWheelEventDeltaAxis1)
+    if lines != 0 { return lines > 0 }
+    return nil
 }
 
 private func keyMonitorModifierIsDown(event: CGEvent, keyCode: Int) -> Bool {

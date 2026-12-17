@@ -168,6 +168,40 @@ final class LocalServer {
             return jsonResponse(payload)
         }
 
+        if path == "/api/mouse" {
+            let day = query["day"] ?? today
+            var payload = store.mouseStats(day: day).asAPIDictionary()
+            payload["day"] = day
+            return jsonResponse(payload)
+        }
+
+        if path == "/api/mouse/history" {
+            let to = query["to"] ?? today
+            let from = query["from"] ?? Self.dateOffset(from: to, days: -29)
+            let rows = store.mouseHistory(from: from, to: to)
+            let payload: [String: Any] = [
+                "from": from,
+                "to": to,
+                "days": rows.map { row -> [String: Any] in
+                    [
+                        "day": row.day,
+                        "clicks": row.stats.clicksTotal,
+                        "clicksLeft": row.stats.clicksLeft,
+                        "clicksRight": row.stats.clicksRight,
+                        "clicksMiddle": row.stats.clicksMiddle,
+                        "clicksForward": row.stats.clicksForward,
+                        "clicksBack": row.stats.clicksBack,
+                        "clicksOther": row.stats.clicksOther,
+                        "scroll": row.stats.scrollTotal,
+                        "scrollUp": row.stats.scrollUp,
+                        "scrollDown": row.stats.scrollDown,
+                        "distancePx": row.stats.distancePx
+                    ]
+                }
+            ]
+            return jsonResponse(payload)
+        }
+
         if path.hasPrefix("/api/key/"), path.hasSuffix("/history") {
             let trimmed = path
                 .replacingOccurrences(of: "/api/key/", with: "")
@@ -192,13 +226,18 @@ final class LocalServer {
             let trusted = AccessibilityPermission.isTrusted()
             let running = monitor?.isRunning ?? false
             let paused = monitor?.isPaused ?? false
+            let todayTotal = store.snapshotTodayTotal()
+            let mouse = store.mouseStats(day: today)
             var payload: [String: Any] = [
                 "ok": true,
                 "day": today,
                 "accessibilityTrusted": trusted,
                 "monitoring": running,
                 "paused": paused,
-                "todayTotal": store.snapshotTodayTotal()
+                "todayTotal": todayTotal,
+                "todayMouseClicks": mouse.clicksTotal,
+                "todayMouseScroll": mouse.scrollTotal,
+                "todayMouseDistancePx": mouse.distancePx
             ]
             if let err = monitor?.lastError {
                 payload["error"] = err

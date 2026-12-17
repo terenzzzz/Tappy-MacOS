@@ -30,6 +30,7 @@ swiftc \
   -framework Network \
   -framework CryptoKit \
   -framework Security \
+  -framework ServiceManagement \
   -framework ApplicationServices \
   -framework CoreGraphics \
   -lsqlite3 \

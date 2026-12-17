@@ -6,9 +6,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: InputMonitor?
     private var server: LocalServer?
     private var cloudSync: CloudSync?
+    private var updateChecker: UpdateChecker?
     private var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchAtLogin.applyDefaultIfNeeded()
+
         let store = KeyCountStore()
         self.store = store
 
@@ -23,10 +26,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.cloudSync = cloudSync
         cloudSync.start()
 
+        let updateChecker = UpdateChecker()
+        self.updateChecker = updateChecker
+        updateChecker.start()
+
         statusBar = StatusBarController(
             store: store,
             monitor: monitor,
-            cloudSync: cloudSync
+            cloudSync: cloudSync,
+            updateChecker: updateChecker
         )
 
         tryStartMonitoring()
@@ -46,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permissionTimer?.invalidate()
+        updateChecker?.stop()
         cloudSync?.syncNow()
         cloudSync?.stop()
         monitor?.stop()

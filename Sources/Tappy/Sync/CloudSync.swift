@@ -41,7 +41,8 @@ final class CloudSync {
         let day = KeyCountStore.todayString()
         let keys = store.counts(day: day)
         let combos = store.comboCounts(day: day)
-        guard !keys.isEmpty || !combos.isEmpty else {
+        let mouse = store.mouseStats(day: day)
+        guard !keys.isEmpty || !combos.isEmpty || mouse.hasActivity else {
             lastError = nil
             notify()
             return
@@ -63,9 +64,9 @@ final class CloudSync {
         request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 15
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "day": day,
-            "client": "macos/1.0.0",
+            "client": "macos/\(AppVersion.current)",
             "deviceId": device.deviceId,
             "deviceName": device.deviceName,
             "platform": DeviceIdentity.platform,
@@ -80,6 +81,9 @@ final class CloudSync {
                 "count": $0.count
             ] }
         ]
+        if mouse.hasActivity {
+            payload["mouse"] = mouse.asHeartbeatDictionary()
+        }
 
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -121,7 +125,13 @@ final class CloudSync {
             lastError = nil
             lastSyncAt = Date()
             lastSyncedCount = synced
-            NSLog("Tappy synced %d keys for %@", synced, day)
+            NSLog(
+                "Tappy synced %d keys, %d combos, mouse=%@ for %@",
+                synced,
+                combos.count,
+                mouse.hasActivity ? "yes" : "no",
+                day
+            )
         }
         notify()
     }
