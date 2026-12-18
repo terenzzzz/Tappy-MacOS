@@ -192,6 +192,7 @@ final class LocalServer {
                         "clicksForward": row.stats.clicksForward,
                         "clicksBack": row.stats.clicksBack,
                         "clicksOther": row.stats.clicksOther,
+                        "clicksDouble": row.stats.clicksDouble,
                         "scroll": row.stats.scrollTotal,
                         "scrollUp": row.stats.scrollUp,
                         "scrollDown": row.stats.scrollDown,

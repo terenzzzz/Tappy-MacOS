@@ -8,6 +8,8 @@ struct MouseDayStats: Equatable {
     var clicksForward: Int = 0
     var clicksBack: Int = 0
     var clicksOther: Int = 0
+    /// Left-button double-click count (one double-click gesture = 1). Not part of `clicksTotal`.
+    var clicksDouble: Int = 0
     var scrollUp: Int = 0
     var scrollDown: Int = 0
     var distancePx: Int = 0
@@ -16,7 +18,7 @@ struct MouseDayStats: Equatable {
         clicksLeft + clicksRight + clicksMiddle + clicksForward + clicksBack + clicksOther
     }
     var scrollTotal: Int { scrollUp + scrollDown }
-    var hasActivity: Bool { clicksTotal > 0 || scrollTotal > 0 || distancePx > 0 }
+    var hasActivity: Bool { clicksTotal > 0 || clicksDouble > 0 || scrollTotal > 0 || distancePx > 0 }
 
     mutating func add(_ other: MouseDayStats) {
         clicksLeft += other.clicksLeft
@@ -25,6 +27,7 @@ struct MouseDayStats: Equatable {
         clicksForward += other.clicksForward
         clicksBack += other.clicksBack
         clicksOther += other.clicksOther
+        clicksDouble += other.clicksDouble
         scrollUp += other.scrollUp
         scrollDown += other.scrollDown
         distancePx += other.distancePx
@@ -38,7 +41,8 @@ struct MouseDayStats: Equatable {
                 "middle": clicksMiddle,
                 "forward": clicksForward,
                 "back": clicksBack,
-                "other": clicksOther
+                "other": clicksOther,
+                "double": clicksDouble
             ],
             "scroll": [
                 "up": scrollUp,
@@ -57,6 +61,7 @@ struct MouseDayStats: Equatable {
                 "forward": clicksForward,
                 "back": clicksBack,
                 "other": clicksOther,
+                "double": clicksDouble,
                 "total": clicksTotal
             ],
             "scroll": [

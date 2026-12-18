@@ -69,6 +69,7 @@ final class Database {
         exec("ALTER TABLE daily_mouse_stats ADD COLUMN clicks_forward INTEGER NOT NULL DEFAULT 0;")
         exec("ALTER TABLE daily_mouse_stats ADD COLUMN clicks_back INTEGER NOT NULL DEFAULT 0;")
         exec("ALTER TABLE daily_mouse_stats ADD COLUMN clicks_side INTEGER NOT NULL DEFAULT 0;")
+        exec("ALTER TABLE daily_mouse_stats ADD COLUMN clicks_double INTEGER NOT NULL DEFAULT 0;")
         // One-time fold of legacy combined side clicks into back (cannot split retrospectively).
         exec("""
         UPDATE daily_mouse_stats
@@ -249,9 +250,9 @@ final class Database {
         let sql = """
         INSERT INTO daily_mouse_stats (
           day, clicks_left, clicks_right, clicks_middle, clicks_forward, clicks_back, clicks_other,
-          scroll_up, scroll_down, distance_px
+          clicks_double, scroll_up, scroll_down, distance_px
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(day) DO UPDATE SET
           clicks_left = clicks_left + excluded.clicks_left,
           clicks_right = clicks_right + excluded.clicks_right,
@@ -259,6 +260,7 @@ final class Database {
           clicks_forward = clicks_forward + excluded.clicks_forward,
           clicks_back = clicks_back + excluded.clicks_back,
           clicks_other = clicks_other + excluded.clicks_other,
+          clicks_double = clicks_double + excluded.clicks_double,
           scroll_up = scroll_up + excluded.scroll_up,
           scroll_down = scroll_down + excluded.scroll_down,
           distance_px = distance_px + excluded.distance_px;
@@ -273,16 +275,17 @@ final class Database {
         sqlite3_bind_int(stmt, 5, Int32(delta.clicksForward))
         sqlite3_bind_int(stmt, 6, Int32(delta.clicksBack))
         sqlite3_bind_int(stmt, 7, Int32(delta.clicksOther))
-        sqlite3_bind_int(stmt, 8, Int32(delta.scrollUp))
-        sqlite3_bind_int(stmt, 9, Int32(delta.scrollDown))
-        sqlite3_bind_int64(stmt, 10, Int64(delta.distancePx))
+        sqlite3_bind_int(stmt, 8, Int32(delta.clicksDouble))
+        sqlite3_bind_int(stmt, 9, Int32(delta.scrollUp))
+        sqlite3_bind_int(stmt, 10, Int32(delta.scrollDown))
+        sqlite3_bind_int64(stmt, 11, Int64(delta.distancePx))
         _ = sqlite3_step(stmt)
     }
 
     func mouseStats(for day: String) -> MouseDayStats {
         let sql = """
         SELECT clicks_left, clicks_right, clicks_middle, clicks_forward, clicks_back, clicks_other,
-               scroll_up, scroll_down, distance_px
+               clicks_double, scroll_up, scroll_down, distance_px
         FROM daily_mouse_stats
         WHERE day = ?;
         """
@@ -298,16 +301,17 @@ final class Database {
             clicksForward: Int(sqlite3_column_int(stmt, 3)),
             clicksBack: Int(sqlite3_column_int(stmt, 4)),
             clicksOther: Int(sqlite3_column_int(stmt, 5)),
-            scrollUp: Int(sqlite3_column_int(stmt, 6)),
-            scrollDown: Int(sqlite3_column_int(stmt, 7)),
-            distancePx: Int(sqlite3_column_int64(stmt, 8))
+            clicksDouble: Int(sqlite3_column_int(stmt, 6)),
+            scrollUp: Int(sqlite3_column_int(stmt, 7)),
+            scrollDown: Int(sqlite3_column_int(stmt, 8)),
+            distancePx: Int(sqlite3_column_int64(stmt, 9))
         )
     }
 
     func mouseHistory(from: String, to: String) -> [(day: String, stats: MouseDayStats)] {
         let sql = """
         SELECT day, clicks_left, clicks_right, clicks_middle, clicks_forward, clicks_back, clicks_other,
-               scroll_up, scroll_down, distance_px
+               clicks_double, scroll_up, scroll_down, distance_px
         FROM daily_mouse_stats
         WHERE day >= ? AND day <= ?
         ORDER BY day ASC;
@@ -329,9 +333,10 @@ final class Database {
                 clicksForward: Int(sqlite3_column_int(stmt, 4)),
                 clicksBack: Int(sqlite3_column_int(stmt, 5)),
                 clicksOther: Int(sqlite3_column_int(stmt, 6)),
-                scrollUp: Int(sqlite3_column_int(stmt, 7)),
-                scrollDown: Int(sqlite3_column_int(stmt, 8)),
-                distancePx: Int(sqlite3_column_int64(stmt, 9))
+                clicksDouble: Int(sqlite3_column_int(stmt, 7)),
+                scrollUp: Int(sqlite3_column_int(stmt, 8)),
+                scrollDown: Int(sqlite3_column_int(stmt, 9)),
+                distancePx: Int(sqlite3_column_int64(stmt, 10))
             )
             rows.append((day, stats))
         }

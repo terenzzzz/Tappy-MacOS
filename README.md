@@ -74,6 +74,7 @@ open dist/Tappy.app
 | `clicks.left` / `right` / `middle` | 左键 / 右键 / 中键（滚轮按下） |
 | `clicks.forward` / `back` | 侧键前进 / 后退（macOS 按钮号 4 / 3） |
 | `clicks.other` | 其余额外按键 |
+| `clicks.double` | 左键双击次数（一次双击计 1；两次按下仍计入 `left`，故不计入 `total`） |
 | `scroll.up` / `down` | 滚轮方向（兼容触控板像素 delta） |
 | `distancePx` | 光标移动像素距离（不存轨迹） |
 
@@ -103,7 +104,7 @@ open dist/Tappy.app
 
 ## 应用内更新
 
-当前版本：**1.1.5**。
+当前版本：**1.1.6**。
 
 启动后会检查 `GET /api/v1/releases/latest?platform=macos`。有新版本时，菜单第一行左侧为当前版本、右侧为红色「有新版本 x.y.z — 点击更新」（整行可点，菜单不关闭）。下载时显示进度条与百分比，菜单栏标题也会变为 `↓42%`；安装完成后等待进程退出再自动打开新版本。
 

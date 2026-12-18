@@ -69,6 +69,15 @@ final class KeyCountStore {
         }
     }
 
+    /// Left-button double-click gesture (does not affect `todayMouseClicks` / clicks.total).
+    func recordMouseDoubleClick() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.rollDayIfNeededLocked()
+            self.mouseBuffer.clicksDouble += 1
+        }
+    }
+
     func recordMouseScroll(up: Bool) {
         queue.async { [weak self] in
             guard let self else { return }

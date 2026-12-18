@@ -86,6 +86,10 @@ final class InputMonitor {
 
             case .leftMouseDown:
                 monitor.store.recordMouseClick(button: .left)
+                // System click count: 2 = double-click gesture (second down). Still counted in left.
+                if event.getIntegerValueField(.mouseEventClickState) == 2 {
+                    monitor.store.recordMouseDoubleClick()
+                }
 
             case .rightMouseDown:
                 monitor.store.recordMouseClick(button: .right)
