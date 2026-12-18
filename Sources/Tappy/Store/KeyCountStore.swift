@@ -12,8 +12,10 @@ final class KeyCountStore {
     private(set) var todayTotal: Int = 0
     private(set) var todayMouseClicks: Int = 0
     private(set) var todayMouseScroll: Int = 0
+    private(set) var todayMouseDouble: Int = 0
     var onTodayTotalChange: ((Int) -> Void)?
-    var onTodayMouseChange: ((Int, Int) -> Void)?
+    /// clicks, scroll, double
+    var onTodayMouseChange: ((Int, Int, Int) -> Void)?
 
     init() {
         let day = Self.todayString()
@@ -23,6 +25,7 @@ final class KeyCountStore {
         todayTotal = loaded.0
         todayMouseClicks = loaded.1.clicksTotal
         todayMouseScroll = loaded.1.scrollTotal
+        todayMouseDouble = loaded.1.clicksDouble
         startFlushTimer()
     }
 
@@ -64,7 +67,7 @@ final class KeyCountStore {
             }
             DispatchQueue.main.async {
                 self.todayMouseClicks += 1
-                self.onTodayMouseChange?(self.todayMouseClicks, self.todayMouseScroll)
+                self.onTodayMouseChange?(self.todayMouseClicks, self.todayMouseScroll, self.todayMouseDouble)
             }
         }
     }
@@ -75,6 +78,10 @@ final class KeyCountStore {
             guard let self else { return }
             self.rollDayIfNeededLocked()
             self.mouseBuffer.clicksDouble += 1
+            DispatchQueue.main.async {
+                self.todayMouseDouble += 1
+                self.onTodayMouseChange?(self.todayMouseClicks, self.todayMouseScroll, self.todayMouseDouble)
+            }
         }
     }
 
@@ -89,7 +96,7 @@ final class KeyCountStore {
             }
             DispatchQueue.main.async {
                 self.todayMouseScroll += 1
-                self.onTodayMouseChange?(self.todayMouseClicks, self.todayMouseScroll)
+                self.onTodayMouseChange?(self.todayMouseClicks, self.todayMouseScroll, self.todayMouseDouble)
             }
         }
     }
@@ -117,8 +124,9 @@ final class KeyCountStore {
                 self.todayTotal = total
                 self.todayMouseClicks = mouse.clicksTotal
                 self.todayMouseScroll = mouse.scrollTotal
+                self.todayMouseDouble = mouse.clicksDouble
                 self.onTodayTotalChange?(total)
-                self.onTodayMouseChange?(mouse.clicksTotal, mouse.scrollTotal)
+                self.onTodayMouseChange?(mouse.clicksTotal, mouse.scrollTotal, mouse.clicksDouble)
             }
             return total
         }
@@ -197,8 +205,9 @@ final class KeyCountStore {
             self.todayTotal = total
             self.todayMouseClicks = mouse.clicksTotal
             self.todayMouseScroll = mouse.scrollTotal
+            self.todayMouseDouble = mouse.clicksDouble
             self.onTodayTotalChange?(total)
-            self.onTodayMouseChange?(mouse.clicksTotal, mouse.scrollTotal)
+            self.onTodayMouseChange?(mouse.clicksTotal, mouse.scrollTotal, mouse.clicksDouble)
         }
     }
 

@@ -42,11 +42,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         store.onTodayTotalChange = { [weak self] total in
             guard let self else { return }
-            self.refreshLiveCounts(keys: total, mouseClicks: self.store.todayMouseClicks, mouseScroll: self.store.todayMouseScroll)
+            self.refreshLiveCounts(
+                keys: total,
+                mouseClicks: self.store.todayMouseClicks,
+                mouseScroll: self.store.todayMouseScroll,
+                mouseDouble: self.store.todayMouseDouble
+            )
         }
-        store.onTodayMouseChange = { [weak self] clicks, scroll in
+        store.onTodayMouseChange = { [weak self] clicks, scroll, double in
             guard let self else { return }
-            self.refreshLiveCounts(keys: self.store.todayTotal, mouseClicks: clicks, mouseScroll: scroll)
+            self.refreshLiveCounts(
+                keys: self.store.todayTotal,
+                mouseClicks: clicks,
+                mouseScroll: scroll,
+                mouseDouble: double
+            )
         }
         monitor.onStateChange = { [weak self] in
             self?.rebuildMenuUnlessUpdating()
@@ -90,7 +100,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         keysMenuItem = totalItem
 
         let mouseItem = makeInfoMenuItem(
-            mouseMenuTitle(clicks: store.todayMouseClicks, scroll: store.todayMouseScroll)
+            mouseMenuTitle(
+                clicks: store.todayMouseClicks,
+                double: store.todayMouseDouble,
+                scroll: store.todayMouseScroll
+            )
         )
         menu.addItem(mouseItem)
         mouseMenuItem = mouseItem
@@ -203,7 +217,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         refreshLiveCounts(
             keys: store.todayTotal,
             mouseClicks: store.todayMouseClicks,
-            mouseScroll: store.todayMouseScroll
+            mouseScroll: store.todayMouseScroll,
+            mouseDouble: store.todayMouseDouble
         )
         // Custom NSMenuItem.view does not auto-expand; stretch to full menu width so
         // trailing text lines up with ⌘ shortcuts on standard items.
@@ -226,10 +241,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private func refreshLiveCounts(keys: Int, mouseClicks: Int, mouseScroll: Int) {
+    private func refreshLiveCounts(keys: Int, mouseClicks: Int, mouseScroll: Int, mouseDouble: Int) {
         statusItem.button?.title = composedStatusTitle(keys: keys, mouseClicks: mouseClicks)
         setInfoMenuItemTitle(keysMenuItem, keysMenuTitle(keys))
-        setInfoMenuItemTitle(mouseMenuItem, mouseMenuTitle(clicks: mouseClicks, scroll: mouseScroll))
+        setInfoMenuItemTitle(
+            mouseMenuItem,
+            mouseMenuTitle(clicks: mouseClicks, double: mouseDouble, scroll: mouseScroll)
+        )
     }
 
     private func handleUpdateStateChange() {
@@ -375,8 +393,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         "今日按键 \(formatCount(keys)) 次"
     }
 
-    private func mouseMenuTitle(clicks: Int, scroll: Int) -> String {
-        "今日鼠标 \(formatCount(clicks)) 击 · 滚轮 \(formatCount(scroll))"
+    private func mouseMenuTitle(clicks: Int, double: Int, scroll: Int) -> String {
+        "今日鼠标 \(formatCount(clicks)) 击 · 双击 \(formatCount(double)) · 滚轮 \(formatCount(scroll))"
     }
 
     @objc private func openPermissionSettings() {
